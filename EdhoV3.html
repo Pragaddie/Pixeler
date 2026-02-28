@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cube Photo Frame Tool (Dither + Excel + Outline Template)</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+    .panel { border: 1px solid #ddd; border-radius: 10px; padding: 12px; max-width: 620px; }
+    .panel h2 { margin: 0 0 10px; font-size: 16px; }
+    label { display: block; margin: 10px 0 6px; font-weight: 600; }
+    input[type="range"] { width: 100%; }
+    input[type="number"] { width: 120px; padding: 8px; border: 1px solid #ccc; border-radius: 10px; }
+    button { padding: 10px 12px; border: 1px solid #ccc; border-radius: 10px; background: #fff; cursor: pointer; }
+    button:hover { background: #f6f6f6; }
+    canvas { width: 500px; height: 500px; image-rendering: pixelated; border: 1px solid #ddd; border-radius: 10px; }
+    textarea { width: 100%; height: 240px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    .hint { color: #555; font-size: 13px; line-height: 1.35; }
+    .inline { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .pill { font-size: 12px; border: 1px solid #ddd; padding: 4px 8px; border-radius: 999px; }
+    .warn { color: #2a7; font-size: 13px; }
+    .sep { height: 1px; background: #eee; margin: 12px 0; }
+  </style>
+</head>
+<body>
+  <h1>Cube Photo Frame — B/W Grid Tool</h1>
+  <p class="hint">
+    Upload a photo → generate a black/white grid. You can copy it into Excel, or export a faint-outline template (SVG) to print and color.
+  </p>
+
+  <div class="row">
+    <div class="panel">
+      <h2>1) Input</h2>
+
+      <label>Upload image</label>
+      <input id="file" type="file" accept="image/*" />
+
+      <label>Grid size</label>
+      <div class="inline">
+        <div>
+          <div class="hint" style="margin-bottom:4px;">Width</div>
+          <input id="gridW" type="number" min="2" max="500" value="50" />
+        </div>
+        <div>
+          <div class="hint" style="margin-bottom:4px;">Height</div>
+          <input id="gridH" type="number" min="2" max="500" value="50" />
+        </div>
+        <button id="applyGrid">Apply grid</button>
+      </div>
+
+      <label>Crop mode</label>
+      <div class="inline">
+        <label class="inline" style="font-weight:500; margin:0;">
+          <input type="radio" name="crop" value="square" checked />
+          <span>Square (center crop)</span>
+        </label>
+        <label class="inline" style="font-weight:500; margin:0;">
+          <input type="radio" name="crop" value="fit" />
+          <span>Fit (no crop, may letterbox)</span>
+        </label>
+      </div>
+
+      <div class="sep"></div>
+
+      <label>Threshold / Tone</label>
+      <input id="threshold" type="range" min="0" max="255" value="128" />
+      <div class="inline">
+        <span class="pill">Value: <b id="tval">128</b></span>
+        <span class="pill">Black=0</span>
+        <span class="pill">White=1</span>
+      </div>
+      <p class="hint">
+        - With <b>Dithering OFF</b>, threshold is a hard cutoff.<br>
+        - With <b>Dithering ON</b>, threshold becomes a tone bias (still useful).
+      </p>
+
+      <label>Mode</label>
+      <div class="inline">
+        <label class="inline" style="font-weight:500; margin:0;">
+          <input id="dither" type="checkbox" checked />
+          <span><b>Dithering ON</b> (Floyd–Steinberg)</span>
+        </label>
+      </div>
+
+      <div class="sep"></div>
+
+      <label>Excel cell size (visual only)</label>
+      <div class="inline">
+        <input id="excelCellPx" type="number" min="4" max="40" value="10" />
+        <span class="hint">px per cell when pasted</span>
+      </div>
+
+      <label>Outline template (SVG) settings</label>
+      <div class="inline">
+        <div>
+          <div class="hint" style="margin-bottom:4px;">Cell size</div>
+          <input id="svgCell" type="number" min="3" max="50" value="10" />
+        </div>
+        <div>
+          <div class="hint" style="margin-bottom:4px;">Opacity</div>
+          <input id="svgOpacity" type="number" min="0.02" max="1" step="0.02" value="0.18" />
+        </div>
+        <div>
+          <div class="hint" style="margin-bottom:4px;">Stroke width</div>
+          <input id="svgStroke" type="number" min="0.05" max="3" step="0.05" value="0.35" />
+        </div>
+      </div>
+      <p class="hint">
+        Your template will draw <b>ONLY the black pixels</b> as <b>faint outlines</b> (no fill), so you can color them manually.
+      </p>
+
+      <label>Actions</label>
+      <div class="inline">
+        <button id="invert">Invert (swap black/white)</button>
+        <button id="exportPng">Export preview PNG</button>
+        <button id="copyText">Copy grid as text (0/1)</button>
+        <button id="copyExcel">Copy to Excel (colored cells)</button>
+        <button id="exportOutlineSVG">Export Outline Template (SVG)</button>
+      </div>
+
+      <p class="warn" id="status"></p>
+    </div>
+
+    <div class="panel">
+      <h2>2) Preview</h2>
+      <canvas id="view" width="500" height="500"></canvas>
+      <p class="hint">This is what your cube image should look like from a distance.</p>
+    </div>
+
+    <div class="panel" style="flex:1; min-width: 320px;">
+      <h2>3) Output</h2>
+      <p class="hint">Each line = one row (top→bottom). Each character = one cube (left→right).</p>
+      <textarea id="out" readonly></textarea>
+    </div>
+  </div>
+
+  <canvas id="work" style="display:none;"></canvas>
+
+<script>
+(() => {
+  // Elements
+  const file = document.getElementById('file');
+  const gridWInput = document.getElementById('gridW');
+  const gridHInput = document.getElementById('gridH');
+  const applyGridBtn = document.getElementById('applyGrid');
+
+  const threshold = document.getElementById('threshold');
+  const tval = document.getElementById('tval');
+  const ditherToggle = document.getElementById('dither');
+
+  const excelCellPxInput = document.getElementById('excelCellPx');
+
+  const svgCellInput = document.getElementById('svgCell');
+  const svgOpacityInput = document.getElementById('svgOpacity');
+  const svgStrokeInput = document.getElementById('svgStroke');
+
+  const out = document.getElementById('out');
+  const view = document.getElementById('view');
+  const work = document.getElementById('work');
+
+  const invertBtn = document.getElementById('invert');
+  const exportBtn = document.getElementById('exportPng');
+  const copyTextBtn = document.getElementById('copyText');
+  const copyExcelBtn = document.getElementById('copyExcel');
+  const exportOutlineSVGBtn = document.getElementById('exportOutlineSVG');
+  const status = document.getElementById('status');
+
+  // State
+  let img = new Image();
+  let hasImage = false;
+  let inverted = false;
+
+  let GRID_W = Number(gridWInput.value) || 50;
+  let GRID_H = Number(gridHInput.value) || 50;
+
+  // bits: 0 = black, 1 = white
+  let LAST_BITS = null;
+
+  // Utils
+  function clampInt(v, min, max, fallback) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(n)));
+  }
+
+  function clampFloat(v, min, max, fallback) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+  }
+
+  function setStatus(msg) {
+    status.textContent = msg || "";
+  }
+
+  function getCropMode() {
+    const el = document.querySelector('input[name="crop"]:checked');
+    return el ? el.value : "square";
+  }
+
+  function applyGrid() {
+    GRID_W = clampInt(gridWInput.value, 2, 500, 50);
+    GRID_H = clampInt(gridHInput.value, 2, 500, 50);
+    gridWInput.value = GRID_W;
+    gridHInput.value = GRID_H;
+
+    work.width = GRID_W;
+    work.height = GRID_H;
+
+    setStatus(`Grid set to ${GRID_W}×${GRID_H}.`);
+    if (hasImage) render();
+  }
+
+  // Draw image into work canvas
+  function drawToWork() {
+    if (!hasImage) return;
+
+    const wctx = work.getContext('2d', { willReadFrequently: true });
+    wctx.clearRect(0, 0, GRID_W, GRID_H);
+
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    const mode = getCropMode();
+
+    if (mode === "square") {
+      const side = Math.min(iw, ih);
+      const sx = Math.floor((iw - side) / 2);
+      const sy = Math.floor((ih - side) / 2);
+      wctx.drawImage(img, sx, sy, side, side, 0, 0, GRID_W, GRID_H);
+    } else {
+      const srcAR = iw / ih;
+      const dstAR = GRID_W / GRID_H;
+
+      let dw, dh, dx, dy;
+      if (srcAR > dstAR) {
+        dw = GRID_W;
+        dh = Math.round(GRID_W / srcAR);
+        dx = 0;
+        dy = Math.floor((GRID_H - dh) / 2);
+      } else {
+        dh = GRID_H;
+        dw = Math.round(GRID_H * srcAR);
+        dy = 0;
+        dx = Math.floor((GRID_W - dw) / 2);
+      }
+
+      // White background for letterbox
+      wctx.fillStyle = "#fff";
+      wctx.fillRect(0, 0, GRID_W, GRID_H);
+
+      wctx.drawImage(img, 0, 0, iw, ih, dx, dy, dw, dh);
+    }
+  }
+
+  // RGBA -> luma
+  function getLumaArray() {
+    const wctx = work.getContext('2d', { willReadFrequently: true });
+    const data = wctx.getImageData(0, 0, GRID_W, GRID_H).data;
+    const luma = new Float32Array(GRID_W * GRID_H);
+
+    for (let i = 0, p = 0; p < luma.length; p++, i += 4) {
+      const r = data[i], g = data[i+1], b = data[i+2];
+      luma[p] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    return luma;
+  }
+
+  // Dither
+  function floydSteinbergToBits(luma, thr) {
+    const err = new Float32Array(luma); // copy
+    const bits = new Uint8Array(luma.length);
+
+    const idx = (x, y) => y * GRID_W + x;
+
+    for (let y = 0; y < GRID_H; y++) {
+      for (let x = 0; x < GRID_W; x++) {
+        const p = idx(x, y);
+        const oldVal = err[p];
+
+        const newVal = (oldVal >= thr) ? 255 : 0;
+        bits[p] = (newVal === 255) ? 1 : 0;
+
+        const quantError = oldVal - newVal;
+
+        if (x + 1 < GRID_W) err[idx(x + 1, y)] += quantError * (7/16);
+        if (y + 1 < GRID_H) {
+          if (x > 0)          err[idx(x - 1, y + 1)] += quantError * (3/16);
+          err[idx(x, y + 1)]                  += quantError * (5/16);
+          if (x + 1 < GRID_W) err[idx(x + 1, y + 1)] += quantError * (1/16);
+        }
+      }
+    }
+    return bits;
+  }
+
+  function thresholdToBits(luma, thr) {
+    const bits = new Uint8Array(luma.length);
+    for (let p = 0; p < luma.length; p++) bits[p] = (luma[p] >= thr) ? 1 : 0;
+    return bits;
+  }
+
+  // Render preview + output text
+  function render() {
+    if (!hasImage) return;
+
+    drawToWork();
+    const luma = getLumaArray();
+
+    const thr = Number(threshold.value);
+    tval.textContent = thr;
+
+    const useDither = !!ditherToggle.checked;
+    let bits = useDither ? floydSteinbergToBits(luma, thr) : thresholdToBits(luma, thr);
+
+    if (inverted) {
+      for (let i = 0; i < bits.length; i++) bits[i] = bits[i] ? 0 : 1;
+    }
+
+    LAST_BITS = bits;
+
+    // Preview
+    const vctx = view.getContext('2d');
+    vctx.clearRect(0, 0, view.width, view.height);
+
+    const cellW = view.width / GRID_W;
+    const cellH = view.height / GRID_H;
+
+    for (let y = 0; y < GRID_H; y++) {
+      for (let x = 0; x < GRID_W; x++) {
+        const bit = bits[y * GRID_W + x] === 1;
+        vctx.fillStyle = bit ? "#fff" : "#000";
+        vctx.fillRect(x * cellW, y * cellH, cellW, cellH);
+      }
+    }
+
+    // Text output
+    const lines = [];
+    for (let y = 0; y < GRID_H; y++) {
+      let line = "";
+      for (let x = 0; x < GRID_W; x++) line += String(bits[y * GRID_W + x]);
+      lines.push(line);
+    }
+    out.value = lines.join("\n");
+
+    setStatus(`Rendered ${GRID_W}×${GRID_H}. ${useDither ? "Dithering ON" : "Dithering OFF"}. Threshold ${thr}.${inverted ? " Inverted." : ""}`);
+  }
+
+  // Copy as plain text
+  copyTextBtn.addEventListener('click', async () => {
+    if (!out.value.trim()) return;
+    try {
+      await navigator.clipboard.writeText(out.value);
+      copyTextBtn.textContent = "Copied!";
+      setTimeout(() => copyTextBtn.textContent = "Copy grid as text (0/1)", 900);
+    } catch {
+      out.select();
+      document.execCommand('copy');
+      copyTextBtn.textContent = "Copied!";
+      setTimeout(() => copyTextBtn.textContent = "Copy grid as text (0/1)", 900);
+    }
+  });
+
+  // Excel HTML table
+  function bitsToExcelHTML(bits, w, h, cellPx) {
+    let html = `
+      <html><head><meta charset="utf-8" /></head><body>
+      <table cellspacing="0" cellpadding="0" style="border-collapse:collapse;">
+    `;
+
+    for (let y = 0; y < h; y++) {
+      html += "<tr>";
+      for (let x = 0; x < w; x++) {
+        const bit = bits[y * w + x]; // 0 black, 1 white
+        const bg = (bit === 1) ? "#ffffff" : "#000000";
+        html += `<td style="
+          background:${bg};
+          width:${cellPx}px;
+          height:${cellPx}px;
+          border:1px solid #d9d9d9;
+          mso-number-format:'\\@';
+        "></td>`;
+      }
+      html += "</tr>";
+    }
+
+    html += `</table></body></html>`;
+    return html;
+  }
+
+  // Copy to Excel (colored)
+  copyExcelBtn.addEventListener('click', async () => {
+    if (!LAST_BITS) return;
+
+    const cellPx = clampInt(excelCellPxInput.value, 4, 40, 10);
+    excelCellPxInput.value = cellPx;
+
+    const html = bitsToExcelHTML(LAST_BITS, GRID_W, GRID_H, cellPx);
+
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/html": new Blob([html], { type: "text/html" }),
+          "text/plain": new Blob(["Paste into Excel to get colored cells."], { type: "text/plain" })
+        })
+      ]);
+      copyExcelBtn.textContent = "Copied for Excel!";
+      setTimeout(() => copyExcelBtn.textContent = "Copy to Excel (colored cells)", 1000);
+      setStatus(`Copied ${GRID_W}×${GRID_H} for Excel. Paste into Excel (Ctrl+V).`);
+    } catch {
+      const w = window.open("", "_blank");
+      w.document.write(html);
+      w.document.close();
+      alert("Clipboard permission blocked.\nA new tab opened. Select the table there and copy, then paste into Excel.");
+    }
+  });
+
+  // Outline SVG (ONLY black pixels as faint outlines, no fill)
+  function bitsToOutlineOnlySVG(bits, w, h, options = {}) {
+    const cell = options.cell ?? 10;
+    const margin = options.margin ?? 10;
+    const strokeWidth = options.strokeWidth ?? 0.35;
+    const strokeOpacity = options.strokeOpacity ?? 0.18;
+    const strokeColor = options.strokeColor ?? "#000";
+
+    const width = w * cell + margin * 2;
+    const height = h * cell + margin * 2;
+
+    let svg = `
+<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  <rect width="100%" height="100%" fill="white"/>
+`;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const bit = bits[y * w + x]; // 0 black, 1 white
+        if (bit === 0) {
+          const rx = margin + x * cell;
+          const ry = margin + y * cell;
+          svg += `  <rect x="${rx}" y="${ry}" width="${cell}" height="${cell}"
+    fill="none" stroke="${strokeColor}" stroke-width="${strokeWidth}" stroke-opacity="${strokeOpacity}" />\n`;
+        }
+      }
+    }
+
+    svg += `</svg>`;
+    return svg;
+  }
+
+  // Export outline template SVG
+  exportOutlineSVGBtn.addEventListener('click', () => {
+    if (!LAST_BITS) return;
+
+    const cell = clampInt(svgCellInput.value, 3, 50, 10);
+    svgCellInput.value = cell;
+
+    const opacity = clampFloat(svgOpacityInput.value, 0.02, 1, 0.18);
+    svgOpacityInput.value = opacity;
+
+    const strokeWidth = clampFloat(svgStrokeInput.value, 0.05, 3, 0.35);
+    svgStrokeInput.value = strokeWidth;
+
+    const svg = bitsToOutlineOnlySVG(LAST_BITS, GRID_W, GRID_H, {
+      cell,
+      margin: 10,
+      strokeWidth,
+      strokeOpacity: opacity,
+      strokeColor: "#000"
+    });
+
+    const blob = new Blob([svg], { type: "image/svg+xml" });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `outline_template_${GRID_W}x${GRID_H}.svg`;
+    a.click();
+
+    URL.revokeObjectURL(url);
+    setStatus(`Exported outline template SVG (${GRID_W}×${GRID_H}). Print it and color the outlined squares.`);
+  });
+
+  // Other actions
+  invertBtn.addEventListener('click', () => {
+    if (!hasImage) return;
+    inverted = !inverted;
+    render();
+  });
+
+  exportBtn.addEventListener('click', () => {
+    if (!hasImage) return;
+    const a = document.createElement('a');
+    a.download = `preview_${GRID_W}x${GRID_H}_${ditherToggle.checked ? "dither" : "thresh"}.png`;
+    a.href = view.toDataURL('image/png');
+    a.click();
+  });
+
+  // UI events
+  applyGridBtn.addEventListener('click', applyGrid);
+
+  document.querySelectorAll('input[name="crop"]').forEach(r => {
+    r.addEventListener('change', () => { if (hasImage) render(); });
+  });
+
+  threshold.addEventListener('input', () => { if (hasImage) render(); });
+  ditherToggle.addEventListener('change', () => { if (hasImage) render(); });
+
+  file.addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+
+    const url = URL.createObjectURL(f);
+    img = new Image();
+    img.onload = () => {
+      hasImage = true;
+      URL.revokeObjectURL(url);
+      applyGrid();
+      render();
+    };
+    img.src = url;
+  });
+
+  // Init
+  applyGrid();
+  setStatus("Upload an image to begin.");
+})();
+</script>
+</body>
+</html>
